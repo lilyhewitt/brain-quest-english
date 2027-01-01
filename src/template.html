@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>{{TITLE}}</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="{{TITLE}}">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="{{THEME}}">
+<!-- Built by build.py from src/ (template.html is shared by the science and English apps). Edit src/, not this file. -->
+<style>
+{{CSS}}
+:root{--th:{{THEME}}}
+{{EXTRACSS}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="top">
+    <button id="unitBtn" aria-label="选择主题"><span class="dot" id="uDot"></span><span id="uName"></span><span class="chev">▼</span></button>
+    <button id="cloudBtn" aria-label="家庭存档"></button><button id="repBtn" aria-label="反馈这张卡">🚩 反馈</button><div id="prog"></div>
+  </div>
+  <div class="rail"><button class="big" id="flipBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.9-4M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 4M20 20v-4h-4"/></svg>翻面</button></div>
+  <div id="stage">
+    <div id="flip"><div class="face f"></div><div class="face b"></div></div>
+    <div id="tapHint">点卡片翻面 · 左滑下一张</div>
+    <div id="done"><div class="t">★ {{DONE_T}} ★</div><div>{{DONE_M}}</div><div class="row"><button id="resetBtn">重新来一遍</button><button class="p" id="pickBtn">{{DONE_PICK}}</button></div></div>
+  </div>
+  <div class="rail">
+    <button class="big" id="nextBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>下一张</button>
+    <button class="big" id="knowBtn" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>会了</button>
+    <button class="big" id="againBtn" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/></svg>再看看</button>
+  </div>
+</div>
+<div id="sheet"><div id="panel"><h3>选一个主题<button id="closeSheet">关闭 ✕</button></h3>{{PICK_NOTE}}<div class="grid" id="grid"></div></div></div>
+<div id="saveSheet" class="sheet2"><div class="panel2"><h3>家庭存档<span style="font-size:12px;color:#9a988f;font-weight:400;margin-left:8px">版本 v{{VERSION}}</span><button id="closeSave">关闭 ✕</button></h3><div id="syncBox"></div></div></div>
+<div id="repSheet" class="sheet2"><div class="panel2"><h3>反馈这张卡 <span id="repId" style="font-size:13px;color:#9a988f;font-weight:400"></span><button id="closeRep">关闭 ✕</button></h3><div id="repBody"></div></div></div>
+<div id="toast"></div>
+<div id="rot"><img src="icon-192.png" alt=""><div>{{TITLE}}</div><div style="font-size:16px;font-weight:500">请把手机横过来 ↻</div></div>
+<script>
+const APP={{APPCFG}};
+const U={{DATA}};
+/* ================= storage =================
+   st.u  current unit (index; st.uc keeps its code so adding units later does not jump to another unit)
+   st.i  current card index in the unit
+   st.k  per card [known, time, due, level, ever]
+   st.g  daily log per device {date:{dev:[reviews, reviews right, too-fast 会了]}}, shown to parents
+   st.r  reports {id:[why, note, time, withdrawn, sent]} */
+const DAY=864e5,IV=[1,2,5,12,30,60];
+const $=id=>document.getElementById(id);
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,String(v))}catch(e){}}};
+const obj=x=>x&&typeof x==="object"&&!Array.isArray(x)?x:{};
+let st={u:0,i:0,k:{},g:{},r:{}};
+(function load(){let s=null;try{s=JSON.parse(ls.get(APP.key)||"null")}catch(e){}if(!s||typeof s!=="object")return;
+  st.k=obj(s.k);st.g=obj(s.g);st.r=obj(s.r);st.i=Math.max(0,s.i|0);
+  const byCode=s.uc?U.findIndex(u=>u.code===s.uc):-1;st.u=byCode>=0?byCode:Math.min(Math.max(0,s.u|0),U.length-1);
+  if(s.known&&typeof s.known==="object")for(const id in s.known)if(s.known[id]&&!st.k[id])st.k[id]=[1,0,0,0,1];})();
+function save(){const cut=new Date(Date.now()-40*DAY).toISOString().slice(0,10);for(const d in st.g)if(d<cut)delete st.g[d];
+  try{localStorage.setItem(APP.key,JSON.stringify({u:st.u,uc:U[st.u].code,i:st.i,k:st.k,g:st.g,r:st.r}))}catch(e){}}
+
+/* ================= spaced review =================
+   Known cards come back quietly (every 5th card when due). The "会了" count uses `ever` and never drops.
+   Flipping within 2 s then 会了 counts as a 1-day card, not a real one. */
+const isK=id=>!!(st.k[id]&&st.k[id][0]===1);
+const ever=id=>{const e=st.k[id];return !!(e&&(e[0]===1||e[4]===1))};
+const dueAt=id=>{const e=st.k[id];return e[2]||((+e[1]||0)+2*DAY)};
+const isDue=id=>isK(id)&&dueAt(id)<=Date.now();
+const DEV=(()=>{let d=ls.get(APP.devKey);if(!d){d=Math.random().toString(36).slice(2,8);ls.set(APP.devKey,d)}return d||"x"})();
+const today=t=>{const d=t?new Date(t):new Date(),p=x=>(x<10?"0":"")+x;return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())};
+function logAdd(k){const t=today();st.g[t]=st.g[t]||{};const r=st.g[t][DEV]=st.g[t][DEV]||[0,0,0];r[k]++}
+let shownAt=0,flipAt=0,since=0;
+function mark(id,v){const now=Date.now(),e=st.k[id]||[0,0,0,0,0],rev=e[0]===1,due=rev&&isDue(id),fast=v&&flipAt>0&&flipAt-shownAt<2000;
+  if(due){logAdd(0);if(v&&!fast)logAdd(1)}
+  if(fast)logAdd(2);
+  if(v){let lv;
+    if(fast)lv=0;
+    else if(due)lv=Math.min((e[3]|0)+1,IV.length-1);
+    else if(rev){st.k[id]=[1,now,e[2]||now+IV[e[3]|0]*DAY,e[3]|0,1];save();Sync.push();return}   /* browsed back to a known card that is not due yet: keep its schedule */
+    else lv=1;
+    st.k[id]=[1,now,now+IV[lv]*DAY,lv,1]}
+  else st.k[id]=[0,now,0,0,ever(id)?1:0];
+  save();Sync.push()}
+
+/* ================= 家庭存档 (Firebase, same 8-letter family code as the study handbook) ================= */
+const DB="https://xiaoxiao-sync-default-rtdb.asia-southeast1.firebasedatabase.app";
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const Sync=(function(){
+  const CK="xx-sync-code",TK=APP.syncAtKey;
+  const clean=c=>String(c||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+  const code=()=>{const c=clean(ls.get(CK));return c.length===8?c:""};
+  const pretty=c=>c.slice(0,4)+"-"+c.slice(4);
+  const url=c=>DB+"/sync/"+c+"/"+APP.syncPath+".json";
+  const RULES="数据库不让读写:Firebase 里的“规则”还没设置好。";
+  let state="",timer=null,busy=false,again=false,msgT="";
+  function when(t){if(!t)return "";const d=new Date(+t),n=new Date(),p=x=>(x<10?"0":"")+x;return (d.toDateString()===n.toDateString()?"今天 ":(d.getMonth()+1)+"/"+d.getDate()+" ")+p(d.getHours())+":"+p(d.getMinutes())}
+  function merge(remote){let changed=false;if(!remote)return false;
+    const rk=obj(remote.k);for(const id in rk){const r=rk[id];if(!Array.isArray(r))continue;const l=st.k[id];
+      if(!l||(+r[1]||0)>(+l[1]||0)){st.k[id]=[0,1,2,3,4].map(i=>i===0?(r[0]?1:0):(+r[i]||0));changed=true}}
+    const rg=obj(remote.g);for(const d in rg)for(const v in obj(rg[d])){const r=rg[d][v];if(!Array.isArray(r))continue;st.g[d]=st.g[d]||{};const l=st.g[d][v]||[0,0,0];
+      const m=[0,1,2].map(i=>Math.max(+l[i]||0,+r[i]||0));if(m.join()!==l.join()){st.g[d][v]=m;changed=true}}
+    const rr=obj(remote.r);for(const id in rr){const r=rr[id];if(!Array.isArray(r))continue;const l=st.r[id];
+      if(!l||(+r[2]||0)>(+l[2]||0)){st.r[id]=[String(r[0]||""),String(r[1]||""),+r[2]||0,r[3]?1:0,1];changed=true}}
+    return changed}
+  function chk(r){if(r.status===401||r.status===403)throw "rules";if(!r.ok)throw "net";return r}
+  function pull(c){return fetch(url(c),{cache:"no-store"}).then(chk).then(r=>r.json()).then(x=>{try{return x&&x.v?JSON.parse(x.v):null}catch(e){return null}})}
+  function sync(){const c=code();if(!c||navigator.onLine===false){paint();return}
+    if(busy){again=true;return}busy=true;state="busy";paint();
+    pull(c).then(rem=>{if(merge(rem)){save();afterMerge()}
+      const body={at:Date.now(),v:JSON.stringify({k:st.k,g:st.g,r:st.r})};
+      return fetch(url(c),{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(chk).then(()=>{ls.set(TK,body.at);state="ok"})})
+    .catch(e=>{state=e==="rules"?"rules":"net"}).then(()=>{busy=false;paint();if(again){again=false;setTimeout(sync,500)}})}
+  function push(){if(!code())return;clearTimeout(timer);timer=setTimeout(()=>{timer=null;sync()},1500)}
+  function paint(){const cb=$("cloudBtn"),c=code();
+    if(cb){cb.classList.toggle("on",!!c);cb.textContent=c?(state==="net"||state==="rules"?"☁ 存档 ⚠":"☁ 存档 ✓"):"☁ 连存档"}
+    const el=$("syncBox");if(!el||!$("saveSheet").classList.contains("on"))return;let h;
+    if(c){h=`<b class="t ok">✓ 家庭存档已连上</b> <span class="m">· 存档码 <b>${pretty(c)}</b>${ls.get(TK)?" · 上次同步 "+when(ls.get(TK)):""}</span>`+
+      (state==="busy"?'<div class="m">正在同步……</div>':state==="net"?'<div class="m">现在连不上网络,有网时会自动同步。</div>':state==="rules"?`<div class="m">${RULES}</div>`:"")+
+      `<div class="m">家里每台手机输同一个存档码,“会了”的卡就会一起更新。</div><div class="r"><button class="g" data-s="now">现在同步</button><button class="g" data-s="off">断开</button></div>`}
+    else{h=`<div class="m">输入家长手册里的 8 位同步码,爸妈和小小的手机就用同一个存档。</div>`+
+      `<div class="r"><input id="syncIn" maxlength="9" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="比如 K7QM-3XPA" aria-label="存档码"><button data-s="go">连上</button></div><div class="m" id="syncMsg">${msgT}</div>`}
+    el.innerHTML=h+Parent.html()+Reports.listHtml()+`<div class="m" style="color:#888">反馈会另外发到管理员收件箱,只有管理员能看。</div>`;Reports.bindCopy()}
+  document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("#syncBox [data-s]");if(!b)return;const a=b.getAttribute("data-s");
+    if(a==="go"){const v=clean($("syncIn").value);if(v.length!==8){msgT="存档码是 8 位,字母和数字。";paint();return}
+      msgT="正在连……";paint();pull(v).then(rem=>{ls.set(CK,v);msgT="";if(merge(rem)){save();afterMerge()}sync()},e=>{msgT=e==="rules"?RULES:"现在连不上网络,等一下再试。";paint()})}
+    if(a==="now")sync();
+    if(a==="off"){ls.set(CK,null);ls.set(TK,null);state="";paint()}});
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){sync();setTimeout(fit,300)}else if(timer){clearTimeout(timer);timer=null;sync()}});
+  addEventListener("online",sync);
+  return {push,paint,sync};
+})();
+
+/* ================= parents' summary (inside 家庭存档) ================= */
+const Parent={html(){const sum=d=>{const a=[0,0,0];for(const v in st.g[d]||{})(st.g[d][v]||[]).forEach((x,i)=>a[i]+=+x||0);return a};
+  const t=sum(today());let w=[0,0,0];for(let i=0;i<7;i++){const s=sum(today(Date.now()-i*DAY));w=w.map((x,j)=>x+s[j])}
+  let solid=0,due=0;U.forEach(u=>u.cards.forEach(c=>{const e=st.k[c.id];if(e&&e[0]===1){if((e[3]|0)>=2)solid++;if(isDue(c.id))due++}}));
+  return `<div class="m" style="margin-top:10px;padding-top:8px;border-top:1px dashed #ccc"><b>大人看</b>(小小平时不会点开这里)<br>今天：复习 ${t[0]} 张，答对 ${t[1]} 张；太快点“会了” ${t[2]} 次<br>近 7 天：复习 ${w[0]} 张，答对 ${w[1]} 张；太快点“会了” ${w[2]} 次<br>复习答对过的卡 ${solid} 张 · 现在到期待复习 ${due} 张</div>`}};
+
+/* ================= card reports (🚩 反馈) → write-only admin inbox ================= */
+const Reports=(function(){
+  const REAS=["图不对","字或拼写有错","答案不对","题目看不懂","太难","其他"];
+  const INBOX=DB+"/inbox/"+APP.inbox+".json";
+  const fkey=id=>id.replace(/[.#$/\[\]]/g,"_");
+  const find=id=>{for(const u of U)for(const c of u.cards)if(c.id===id)return [u,c];return [null,null]};
+  function cardText(c){if(c.q)return c.q.slice(0,80);const d=document.createElement("div");d.innerHTML=c.fh;d.querySelectorAll("svg").forEach(s=>s.remove());
+    d.querySelectorAll("u").forEach(u=>{if(!u.textContent.trim())u.textContent="___"});const q=d.querySelector(".q");return (q?q.textContent:d.textContent).replace(/\s+/g," ").trim().slice(0,80)}
+  const active=r=>!!(r&&!r[3]&&r[0]);
+  function items(){const out=[];U.forEach(u=>u.cards.forEach(c=>{const r=st.r[c.id];if(active(r))out.push({id:c.id,unit:u.zh,why:r[0],note:r[1],q:cardText(c)})}));return out}
+  const text=()=>items().map(x=>`${x.id}(${x.unit}):${x.why}${x.note?";"+x.note:""} | ${x.q}`).join("\n");
+  function listHtml(){const a=items();const top='<div class="m" style="margin-top:10px;padding-top:8px;border-top:1px dashed #ccc">';
+    if(!a.length)return top+`<b>卡片反馈</b>:还没有。</div>`;
+    return top+`<b>这台手机提交的反馈(${a.length} 张)</b> <button id="repCopy" class="copyBtn">复制全部</button><div class="rlist">${a.map(x=>`<div><b>${esc(x.id)}</b> ${esc(x.unit)} · ${esc(x.why)}${x.note?" · "+esc(x.note):""}<br><span style="color:#888">${esc(x.q)}</span></div>`).join("")}</div></div>`}
+  function bindCopy(){const cp=$("repCopy");if(!cp)return;cp.onclick=()=>{const t=text();(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{cp.textContent="已复制 ✓"}).catch(()=>{window.prompt("复制下面的文字:",t)})}}
+  function paintBtn(){const c=cur();$("repBtn").classList.toggle("on",!!(c&&active(st.r[c.id])))}
+  /* send every report not sent yet; only the ones in this request are marked sent */
+  function send(cb){const body={},ids=[];for(const id in st.r){const r=st.r[id];if(r[4])continue;const [u,c]=find(id);
+      body[fkey(id)]=active(r)?{id,why:r[0],note:r[1],at:r[2],q:u?u.zh+" | "+cardText(c):""}:null;ids.push([id,r[2]])}
+    if(!ids.length){cb&&cb(true);return}
+    fetch(INBOX,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(r=>{if(!r.ok)throw 0;
+      ids.forEach(([id,t])=>{const r=st.r[id];if(r&&r[2]===t)r[4]=1});save();cb&&cb(true)}).catch(()=>{cb&&cb(false)})}
+  function open(){const c=cur();if(!c)return;const r=st.r[c.id],on=active(r)?r[0].split("、"):[];
+    $("repId").textContent=c.id;
+    $("repBody").innerHTML=`<div class="rq">${esc(cardText(c))}</div><div class="chips">${REAS.map(x=>`<button data-r="${x}" class="${on.includes(x)?"on":""}">${x}</button>`).join("")}</div><textarea id="repNote" placeholder="可以写一句哪里不对(可不写)">${active(r)?esc(r[1]):""}</textarea><div class="rrow">${active(r)?'<button id="repDel" style="background:#E8E5DC;color:#5F5E5A">撤销反馈</button>':""}<button id="repOk" style="background:#A8473A;color:#fff">提交</button></div>`;
+    $("repBody").querySelectorAll(".chips button").forEach(b=>b.onclick=()=>b.classList.toggle("on"));
+    $("repOk").onclick=()=>{const why=[...$("repBody").querySelectorAll(".chips button.on")].map(b=>b.dataset.r).join("、"),note=$("repNote").value.trim();
+      if(!why&&!note){$("repOk").textContent="先选一个原因";return}
+      st.r[c.id]=[why||"其他",note,Date.now(),0,0];done("✓ 已提交,谢谢反馈!",true)};
+    const d=$("repDel");if(d)d.onclick=()=>{st.r[c.id]=["","",Date.now(),1,0];done("已撤销这张卡的反馈",false)};
+    $("repSheet").classList.add("on")}
+  function done(msg,warn){save();toast(msg);send(ok=>{if(!ok&&warn)toast("已存在手机上,有网时会自动发送",3000)});Sync.push();paintBtn();$("repSheet").classList.remove("on")}
+  /* one-off: older versions marked reports as sent before the admin inbox existed */
+  if(!ls.get("inbox2")){for(const id in st.r)st.r[id][4]=0;ls.set("inbox2","1")}
+  return {open,send,paintBtn,listHtml,bindCopy};
+})();
+let toastT=null;function toast(t,ms){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove("on"),ms||2200)}
+
+/* ================= cards ================= */
+const stars=n=>"★".repeat(n)+"☆".repeat(3-n);
+const cur=()=>U[st.u]&&U[st.u].cards[st.i];
+function front(u,c,i){return c.fh||`<div class="card"><div class="band fr" style="background:${u.color}"><span class="code">${u.code}</span> ${u.en} ${u.zh}<span class="qn">Q${i+1}</span><span class="st">${stars(c.lv)}</span></div><div class="q">${esc(c.q)}</div><div class="qz">${c.qz}</div><div class="img">${c.pic}</div></div>`}
+function back(u,c,i){return c.bh||`<div class="card bk"><div class="band ab"><span class="code">${u.code}</span> ANSWER 答案<span class="qn">Q${i+1}</span></div><div class="a">${esc(c.a)}</div><div class="az">${c.az}</div><div class="sp"></div><div class="say"><span class="lab">★ 拿分魔法句</span>${esc(c.s)}</div>${c.f?`<div class="fun" style="border-color:${u.color}">${esc(c.f)}</div>`:""}</div>`}
+const knownCount=k=>U[k].cards.filter(c=>ever(c.id)).length;
+const pending=k=>U[k].cards.some(c=>!isK(c.id)||isDue(c.id));
+let flipped=false;
+function fit(){if(window.CSS&&CSS.supports&&CSS.supports("height","1cqh"))return;const s=$("stage"),r=s.getBoundingClientRect();const vh=(window.visualViewport?visualViewport.height:innerHeight);const h=Math.min(r.height,vh-r.top-8);const u=Math.max(1,Math.min((r.width-4)/94,(h-24)/62));$("flip").style.setProperty("--u",u+"px")}
+function paintTop(){const u=U[st.u];$("prog").innerHTML=`第 ${st.i+1} / ${u.cards.length} 张 · 会了 <b>${knownCount(st.u)}</b>`;
+  const all=!pending(st.u);$("done").classList.toggle("on",all);$("flip").style.visibility=all?"hidden":"visible";$("tapHint").style.visibility=all?"hidden":"visible"}
+function render(){
+  const u=U[st.u];if(st.i>=u.cards.length)st.i=0;const c=u.cards[st.i];
+  $("uDot").style.background=u.color;$("uDot").textContent=APP.dot?u.code.replace("P",""):"";$("uName").textContent=u.zh;
+  document.querySelector(".face.f").innerHTML=`<div class="scaler x">${front(u,c,st.i)}</div>`;
+  document.querySelector(".face.b").innerHTML=`<div class="scaler x">${back(u,c,st.i)}</div>`;
+  setFlip(false,true);shownAt=Date.now();flipAt=0;paintTop();fit();save();Reports.paintBtn()}
+/* data from another phone arrived: update counts; if the card is still face-up and now finished, show 做完 */
+function afterMerge(){paintTop();if($("sheet").classList.contains("on"))openSheet()}
+function setFlip(on,instant){flipped=on;if(on&&!flipAt)flipAt=Date.now();const f=$("flip");
+  if(instant){f.style.transition="none";f.classList.toggle("on",on);void f.offsetWidth;f.style.transition=""}else f.classList.toggle("on",on);
+  $("nextBtn").style.display=on?"none":"";$("knowBtn").style.display=on?"":"none";$("againBtn").style.display=on?"":"none"}
+function nextIdx(from){const cs=U[st.u].cards,n=cs.length;let L=-1,D=-1;
+  for(let k=1;k<=n;k++){const j=((from+k)%n+n)%n,id=cs[j].id;if(!isK(id)){if(L<0)L=j}else if(D<0&&isDue(id))D=j;if(L>=0&&D>=0)break}
+  if(D>=0&&(L<0||since>=4)){since=0;return D}
+  if(L>=0){since++;return L}
+  return -1}
+function go(dir){const cs=U[st.u].cards;
+  if(dir<0){st.i=(st.i-1+cs.length)%cs.length;render();return}
+  const j=nextIdx(st.i);if(j>=0)st.i=j;render()}
+function answer(v){if($("done").classList.contains("on"))return;mark(cur().id,v);go(1)}
+$("flipBtn").onclick=()=>setFlip(!flipped);
+$("stage").addEventListener("click",e=>{if(e.target.closest("#done"))return;setFlip(!flipped)});
+$("nextBtn").onclick=()=>go(1);
+$("knowBtn").onclick=()=>answer(1);
+$("againBtn").onclick=()=>answer(0);
+$("resetBtn").onclick=e=>{e.stopPropagation();const now=Date.now();U[st.u].cards.forEach(c=>{if(st.k[c.id])st.k[c.id]=[0,now,0,0,0]});save();Sync.push();st.i=0;render()};
+$("pickBtn").onclick=e=>{e.stopPropagation();openSheet()};
+let sx=null,sy=null;
+$("stage").addEventListener("touchstart",e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
+$("stage").addEventListener("touchend",e=>{if(sx===null)return;const dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;sx=null;if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5){e.preventDefault();go(dx<0?1:-1)}});
+
+/* ================= topic picker (grouped by u.g) ================= */
+function openSheet(){const g=$("grid");g.innerHTML="";let lastG=null;
+  U.forEach((u,k)=>{if(u.g!==lastG){lastG=u.g;const hd=document.createElement("div");hd.className="ghd";hd.textContent=u.g;g.appendChild(hd)}
+    const b=document.createElement("button");b.className="tile"+(k===st.u?" cur":"");b.style.background=u.color;const n=knownCount(k);
+    b.innerHTML=`${APP.dot?`<span class="c">${u.code}</span>`:""}<span class="n">${u.zh}</span><span class="p">会了 ${n}/${u.cards.length}</span>${n===u.cards.length?'<span class="s">★</span>':""}`;
+    b.onclick=()=>{st.u=k;since=0;const j=nextIdx(-1);st.i=j<0?0:j;closeSheet();render()};
+    g.appendChild(b)});
+  $("sheet").classList.add("on")}
+function closeSheet(){$("sheet").classList.remove("on")}
+const anyOpen=()=>["sheet","saveSheet","repSheet"].some(id=>$(id).classList.contains("on"));
+$("unitBtn").onclick=openSheet;$("closeSheet").onclick=closeSheet;$("sheet").onclick=e=>{if(e.target.id==="sheet")closeSheet()};
+$("repBtn").onclick=Reports.open;$("closeRep").onclick=()=>$("repSheet").classList.remove("on");$("repSheet").onclick=e=>{if(e.target.id==="repSheet")$("repSheet").classList.remove("on")};
+$("cloudBtn").onclick=()=>{$("saveSheet").classList.add("on");Sync.paint()};
+$("closeSave").onclick=()=>$("saveSheet").classList.remove("on");$("saveSheet").onclick=e=>{if(e.target.id==="saveSheet")$("saveSheet").classList.remove("on")};
+document.addEventListener("keydown",e=>{if(anyOpen()||/^(INPUT|TEXTAREA)$/.test(e.target.tagName))return;
+  if(e.key===" "){e.preventDefault();setFlip(!flipped)}if(e.key==="ArrowRight")go(1);if(e.key==="ArrowLeft")go(-1)});
+addEventListener("resize",fit);
+addEventListener("orientationchange",()=>{fit();setTimeout(fit,250);setTimeout(fit,700)});
+if(window.visualViewport)visualViewport.addEventListener("resize",fit);
+if(window.ResizeObserver)new ResizeObserver(()=>fit()).observe($("stage"));
+try{screen.orientation&&screen.orientation.lock&&screen.orientation.lock("landscape").catch(()=>{})}catch(e){}
+if("serviceWorker" in navigator){addEventListener("load",()=>navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")r.update()})}).catch(()=>{}));
+  let reloaded=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(!reloaded){reloaded=true;location.reload()}})}
+render();Sync.paint();Sync.sync();setTimeout(()=>Reports.send(),2000);
+</script>
+</body>
+</html>
